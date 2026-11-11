@@ -122,7 +122,7 @@
     <h3>Agent turns (newest first)</h3>
     <div class="scroll">
       <table id="turns"><thead><tr>
-        <th>time</th><th>turn</th><th>model</th><th>match</th>
+        <th>time (UTC)</th><th>turn</th><th>model</th><th>match</th>
         <th>recs</th><th>top feature</th>
       </tr></thead><tbody></tbody></table>
     </div>
@@ -256,7 +256,7 @@ function render(){
     const tr=document.createElement("tr");
     if(i===SEL) tr.className="sel";
     tr.innerHTML=`<td>${esc((t.ts||"").replace("T"," ").slice(5,19))}</td>
-      <td>${esc(t.turn_id||i)}</td><td>${esc(t.model||"")}</td>
+      <td title="${esc(t.turn_id||"")}">turn ${i+1}</td><td>${esc(t.model||"")}</td>
       <td><span class="tag ${esc(t.match_confidence||"")}">${esc(t.match_confidence||"?")}</span></td>
       <td>${(t.records||[]).length}</td>
       <td>${best?`L${esc(best.layer)} #${best.fid} (${best.act})`:"<span class=muted>raw only</span>"}</td>`;

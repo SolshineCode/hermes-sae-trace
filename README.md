@@ -6,6 +6,8 @@ Watch which sparse autoencoder (SAE) features fire inside a local model while He
 
 You don't need a GPU to try it. `/sae demo` replays a session recorded on a CPU with Qwen2.5-0.5B-Instruct and released SAEs.
 
+![Summary tab of the sae_trace dashboard showing a five-turn demo session](assets/dashboard-summary.png)
+
 ## Try it in about a minute
 
 ```bash
