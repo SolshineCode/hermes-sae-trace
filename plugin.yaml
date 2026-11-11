@@ -1,0 +1,13 @@
+name: sae_trace
+version: "0.3.0"
+description: "Optional SAE feature-trace observability for Hermes. Correlates each agent turn with the same-inference SAE activation records written by an SAE-hooked local OpenAI-compatible server, and ships a zero-compute demo replay. Enable with `hermes plugins enable sae_trace` and set HERMES_SAE_TRACE_FILE to the server sidecar JSONL."
+author: "Caleb DeLeeuw (@SolshineCode)"
+requires_env:
+  - HERMES_SAE_TRACE_FILE
+provides_hooks:
+  - pre_api_request
+  - post_api_request
+manifest_version: 2
+requires_hermes: ">=0.21.7"
+license: "MIT"
+homepage: "https://github.com/SolshineCode/hermes-sae-trace"

@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>sae_trace · session dashboard</title>
+<!--
+  Zero-install viewer for sae_trace per-session traces
+  ($HERMES_SAE_TRACE_OUT_DIR/<session_id>.jsonl).
+
+  Open this file in a browser. No server, no build step, no network:
+  everything is inline and file access happens only through your own
+  file picker / drag-and-drop. "Follow live" uses the File System Access
+  API (Chromium) to re-read the file you picked every 2 s; other
+  browsers can re-load the file manually or drop it again.
+-->
+<style>
+  :root{--bg:#0d1117;--panel:#161b22;--ink:#e6edf3;--mut:#8b949e;--acc:#58a6ff;
+        --good:#3fb950;--warn:#d29922;--bad:#f85149;--line:#21262d}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:14px/1.5 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+  header{padding:12px 18px;border-bottom:1px solid var(--line);
+         display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+  h1{font-size:15px;margin:0;white-space:nowrap}
+  button,label.btn{background:#0d1117;color:var(--ink);border:1px solid #30363d;
+         border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}
+  button:hover,label.btn:hover{border-color:var(--acc)}
+  input[type=file]{display:none}
+  .muted{color:var(--mut)} .small{font-size:12px}
+  .row{display:flex;gap:16px;padding:16px;flex-wrap:wrap;align-items:flex-start}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+        padding:12px 14px;min-width:280px}
+  h3{margin:2px 0 8px;font-size:13px;color:var(--mut);font-weight:600}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  th,td{padding:3px 8px;text-align:left;border-bottom:1px solid var(--line);
+        white-space:nowrap}
+  th{color:var(--mut);position:sticky;top:0;background:var(--panel)}
+  tr.sel{background:#1c2534}
+  tbody tr{cursor:pointer}
+  .tag{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;
+       background:var(--line);color:var(--mut)}
+  .tag.request_id{background:#1a3a24;color:var(--good)}
+  .tag.session_id{background:#1a2f3a;color:var(--acc)}
+  .tag.content_match{background:#1a3a24;color:var(--good)}
+  .tag.time_window{background:#3a2a1a;color:var(--warn)}
+  .bar{height:8px;background:var(--acc);border-radius:3px;display:inline-block;
+       vertical-align:middle;margin-right:6px}
+  .scroll{max-height:480px;overflow:auto}
+  #drop{border:1px dashed #30363d;border-radius:10px;margin:16px;padding:26px;
+        text-align:center;color:var(--mut)}
+  #drop.on{border-color:var(--acc);color:var(--acc)}
+  code{background:var(--line);padding:1px 5px;border-radius:4px;font-size:12px}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;
+       background:var(--mut);margin-right:5px}
+  .dot.live{background:var(--good)}
+  nav{padding:8px 18px 0;display:flex;gap:6px}
+  nav button.on{border-color:var(--acc);color:var(--acc)}
+  .tlbox{width:34px;height:34px;border-radius:6px;border:1px solid #30363d;
+         font-size:11px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .tlbox.stop{background:#1a3a24;color:var(--good)}
+  .tlbox.tools{background:#1a2f3a;color:var(--acc)}
+  .tlbox.repeat{background:#3a2a1a;color:var(--warn)}
+  .tlbox.sel{outline:2px solid var(--ink)}
+  .preview{white-space:pre-wrap;font-size:12px;color:var(--mut);
+           border-left:2px solid var(--line);padding-left:8px;margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>sae_trace · session dashboard</h1>
+  <label class="btn">Load session file<input id="file" type="file" accept=".jsonl,.json"/></label>
+  <button id="liveBtn" title="Pick the session file once; the page re-reads it every 2 s (Chromium)">
+    <span class="dot" id="liveDot"></span>Follow live
+  </button>
+  <button id="demoBtn" style="display:none" title="Open the recorded demo session bundled in this file">Load bundled demo</button>
+  <span id="meta" class="muted small">no file loaded</span>
+</header>
+
+<nav id="tabs" style="display:none">
+  <button data-v="summary" class="on">Summary</button>
+  <button data-v="timeline">Timeline</button>
+  <button data-v="explorer">Feature explorer</button>
+</nav>
+<div id="notice" class="small muted" style="display:none;padding:0 18px 8px"></div>
+
+<div id="view-summary" class="row" style="display:none">
+  <div class="card" style="flex:1 1 360px">
+    <h3>What happened in this session</h3>
+    <div id="sum-sentence"></div>
+    <table id="sum-table" style="margin-top:10px"><tbody></tbody></table>
+  </div>
+  <div class="card" style="flex:1 1 360px">
+    <h3>Recurring features (ids only, unverified)</h3>
+    <div id="sum-recur" class="small"></div>
+    <div class="small muted" style="margin-top:10px;white-space:normal">
+      These ids are pointers to inspect in the Feature explorer. Auto-labeled SAE
+      features can fail to fire on the concept they are named for, so this page
+      attaches no labels and makes no claim about what the model was thinking.
+    </div>
+  </div>
+</div>
+
+<div id="view-timeline" class="row" style="display:none">
+  <div class="card" style="flex:1 1 100%">
+    <h3>One box per agent turn. Click a turn to read its text. The same turn is selected in the Feature explorer.</h3>
+    <div id="tl" style="display:flex;gap:4px;flex-wrap:wrap"></div>
+    <div class="small muted" style="margin-top:10px">
+      <span class="tag request_id">stop</span> final answer &nbsp;
+      <span class="tag session_id">tools</span> turn called tools &nbsp;
+      <span class="tag time_window">repeat</span> repetition flag (experimental, needs the server geometry field)
+    </div>
+    <div id="tl-detail" class="preview" style="display:none"></div>
+  </div>
+</div>
+
+<div id="drop">drop a <code>&lt;session_id&gt;.jsonl</code> trace here
+  (written by the sae_trace plugin to <code>$HERMES_HOME/sae_trace/</code>)</div>
+
+<div class="row" id="main" style="display:none"><!-- view-explorer -->
+  <div class="card" style="flex:2 1 460px">
+    <h3>Agent turns (newest first)</h3>
+    <div class="scroll">
+      <table id="turns"><thead><tr>
+        <th>time</th><th>turn</th><th>model</th><th>match</th>
+        <th>recs</th><th>top feature</th>
+      </tr></thead><tbody></tbody></table>
+    </div>
+  </div>
+  <div class="card" style="flex:2 1 420px">
+    <h3 id="detHead">Turn detail</h3>
+    <div id="detail" class="scroll muted">select a turn</div>
+  </div>
+  <div class="card" style="flex:1 1 320px">
+    <h3>Session top features (by peak activation)</h3>
+    <div class="scroll">
+      <table id="agg"><thead><tr>
+        <th>layer</th><th>feat</th><th>peak</th><th>turns</th><th></th>
+      </tr></thead><tbody></tbody></table>
+    </div>
+  </div>
+</div>
+
+<script id="demo-data" type="text/plain">
+{"ts": "2026-11-11T01:28:14.734870+00:00", "session_id": "20261110_172705_2e744d", "task_id": "e9833915-f08e-4849-897b-db6948dbeb92", "turn_id": "20261110_172705_2e744d:e9833915-f08e-4849-897b-db6948dbeb92:722ee80c", "api_request_id": "20261110_172705_2e744d:e9833915-f08e-4849-897b-db6948dbeb92:722ee80c:api:1", "model": "qwen25-0.5b-sae", "api_duration": 65.652, "match_confidence": "content_match", "finish_reason": "stop", "tool_calls": 0, "records": [{"request_id": "chatcmpl-ca269adac889acff305cebbb", "ts": "2026-11-11T01:28:14.688758Z", "model": "qwen25-0.5b-sae", "layers": [16, 18], "prompt_len": 2020, "gen_len": 7, "same_inference": true, "top_features": {"16": [[5326, 6.264, 2], [3446, 5.4655, 5], [5580, 4.9712, 2], [6663, 4.7143, 1], [4543, 4.5049, 1], [13006, 4.4146, 2], [5425, 4.268, 1], [5891, 4.123, 5], [8647, 4.0547, 1], [6040, 4.0542, 2]], "18": [[10314, 5.3129, 4], [1698, 5.1887, 1], [3170, 4.8693, 1], [10991, 4.3193, 1], [1947, 4.2878, 4], [10151, 3.7087, 5], [11384, 3.6898, 1], [12564, 3.6499, 2], [1060, 3.6356, 4], [6852, 3.566, 1]]}, "gen_text_preview": "```plaintext\nls\n```"}]}
+{"ts": "2026-11-11T01:29:39.372513+00:00", "session_id": "20261110_172705_2e744d", "task_id": "119d048b-7ace-4dc3-af94-3383baa3a50e", "turn_id": "20261110_172705_2e744d:119d048b-7ace-4dc3-af94-3383baa3a50e:5f70a272", "api_request_id": "20261110_172705_2e744d:119d048b-7ace-4dc3-af94-3383baa3a50e:5f70a272:api:1", "model": "qwen25-0.5b-sae", "api_duration": 73.373, "match_confidence": "content_match", "finish_reason": "stop", "tool_calls": 0, "records": [{"request_id": "chatcmpl-587fa985228f8fa26655f258", "ts": "2026-11-11T01:29:39.337618Z", "model": "qwen25-0.5b-sae", "layers": [16, 18], "prompt_len": 2049, "gen_len": 9, "same_inference": true, "top_features": {"16": [[13899, 6.6456, 1], [6663, 6.0913, 3], [5326, 5.2541, 2], [3446, 4.9144, 6], [6040, 4.6401, 3], [13226, 4.4891, 2], [5580, 3.9276, 2], [12083, 3.8704, 2], [13707, 3.8449, 3], [7684, 3.6843, 1]], "18": [[3170, 6.4684, 1], [5786, 5.4966, 3], [3432, 4.1877, 1], [104, 4.1483, 1], [10314, 4.1219, 6], [1698, 4.1107, 1], [11198, 4.1032, 1], [1060, 3.9552, 6], [5799, 3.8422, 2], [7053, 3.665, 1]]}, "gen_text_preview": "```plaintext\ncat notes.txt\n```"}]}
+{"ts": "2026-11-11T01:31:27.521291+00:00", "session_id": "20261110_172705_2e744d", "task_id": "6d996c4a-9001-4a36-acba-0144860d1460", "turn_id": "20261110_172705_2e744d:6d996c4a-9001-4a36-acba-0144860d1460:d203f02f", "api_request_id": "20261110_172705_2e744d:6d996c4a-9001-4a36-acba-0144860d1460:d203f02f:api:1", "model": "qwen25-0.5b-sae", "api_duration": 95.59, "match_confidence": "content_match", "finish_reason": "stop", "tool_calls": 0, "records": [{"request_id": "chatcmpl-d9b2c53c5c81d1ec35c4e209", "ts": "2026-11-11T01:31:27.481432Z", "model": "qwen25-0.5b-sae", "layers": [16, 18], "prompt_len": 2076, "gen_len": 15, "same_inference": true, "top_features": {"16": [[12020, 12.4664, 2], [11655, 11.5534, 3], [6689, 10.086, 4], [2023, 9.8609, 1], [13361, 9.5591, 4], [10122, 9.4833, 5], [12013, 7.6511, 1], [904, 7.53, 1], [12163, 7.3367, 1], [7103, 6.5926, 2]], "18": [[5260, 13.1496, 1], [2462, 10.9486, 2], [11382, 8.7674, 2], [7016, 8.6663, 1], [6226, 8.5463, 2], [4725, 8.4651, 2], [8324, 7.8237, 4], [1732, 7.6525, 4], [7192, 7.4243, 1], [10329, 7.199, 3]]}, "gen_text_preview": "```plaintext\n17 * 3 = 51\n```"}]}
+{"ts": "2026-11-11T01:33:13.544891+00:00", "session_id": "20261110_172705_2e744d", "task_id": "e885e8ab-4a4f-4c39-a967-736790f87a63", "turn_id": "20261110_172705_2e744d:e885e8ab-4a4f-4c39-a967-736790f87a63:f11cbb8e", "api_request_id": "20261110_172705_2e744d:e885e8ab-4a4f-4c39-a967-736790f87a63:f11cbb8e:api:1", "model": "qwen25-0.5b-sae", "api_duration": 95.027, "match_confidence": "content_match", "finish_reason": "stop", "tool_calls": 0, "records": [{"request_id": "chatcmpl-e1576ca977f9119b63f4ed9f", "ts": "2026-11-11T01:33:13.517687Z", "model": "qwen25-0.5b-sae", "layers": [16, 18], "prompt_len": 2115, "gen_len": 10, "same_inference": true, "top_features": {"16": [[11646, 6.5281, 1], [1624, 6.1954, 2], [5326, 5.7918, 2], [13899, 5.4194, 1], [12083, 5.0345, 2], [13226, 4.9074, 2], [4171, 4.837, 1], [6040, 4.6421, 2], [6663, 4.4857, 2], [4852, 4.4446, 1]], "18": [[5731, 5.2016, 2], [12838, 4.7121, 1], [11721, 4.3357, 3], [42, 4.316, 1], [593, 4.2713, 1], [5855, 3.7899, 3], [3237, 3.6379, 1], [440, 3.4854, 1], [3170, 3.4705, 1], [10279, 3.4376, 1]]}, "gen_text_preview": "```plaintext\nnotes.txt is longer\n```"}]}
+{"ts": "2026-11-11T01:36:32.859004+00:00", "session_id": "20261110_172705_2e744d", "task_id": "65b0c782-f81b-483f-8331-efb909ec0963", "turn_id": "20261110_172705_2e744d:65b0c782-f81b-483f-8331-efb909ec0963:29bb5ac6", "api_request_id": "20261110_172705_2e744d:65b0c782-f81b-483f-8331-efb909ec0963:29bb5ac6:api:1", "model": "qwen25-0.5b-sae", "api_duration": 189.113, "match_confidence": "content_match", "finish_reason": "stop", "tool_calls": 0, "records": [{"request_id": "chatcmpl-417575e17d73a3f1e73d8689", "ts": "2026-11-11T01:36:32.827869Z", "model": "qwen25-0.5b-sae", "layers": [16, 18], "prompt_len": 2149, "gen_len": 57, "same_inference": true, "top_features": {"16": [[5644, 15.0641, 3], [5206, 13.6826, 7], [12713, 13.3291, 2], [4079, 12.9513, 4], [3665, 12.8304, 5], [1541, 11.0477, 2], [10777, 10.6755, 3], [12868, 10.4713, 1], [14303, 10.3328, 1], [9189, 9.551, 3]], "18": [[3992, 19.6768, 2], [995, 15.1854, 4], [191, 13.501, 1], [12635, 12.7766, 4], [5631, 11.8755, 5], [7957, 11.1421, 2], [12826, 9.4578, 4], [11499, 9.4227, 1], [2270, 8.878, 1], [7990, 8.756, 2]]}, "gen_text_preview": "Summarized my actions in this session were:\n\n1. I listed all files in the current directory.\n2. I read the contents of the file notes.txt.\n3. I compared the length of notes.txt with groceries.txt.\n4. "}]}
+</script>
+<script>
+"use strict";
+let TURNS=[], SEL=-1, HANDLE=null, TIMER=null, LASTSIG="", VIEW="summary";
+const LOOP_FLAG=0.5, RECUR_SHARE=0.5;
+
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function parse(text){
+  const turns=[];
+  for(const line of text.split(/\n/)){
+    const s=line.trim(); if(!s) continue;
+    try{ const o=JSON.parse(s); if(o&&typeof o==="object"&&Array.isArray(o.records)) turns.push(o); }
+    catch(e){ /* partial trailing line while the agent is mid-turn: skip */ }
+  }
+  return turns;
+}
+
+function topOfTurn(t){
+  let best=null;
+  for(const r of t.records||[]) for(const [layer,feats] of Object.entries(r.top_features||{}))
+    for(const f of feats) if(!best||f[1]>best.act) best={layer,fid:f[0],act:f[1]};
+  return best;
+}
+
+function notice(msg){ const n=$("notice"); n.textContent=msg; n.style.display=msg?"":"none"; }
+
+function turnKind(t){
+  for(const r of t.records||[]){ const g=r.geometry;
+    if(g&&typeof g["loop_frac_cos_gt_0.9"]==="number"&&g["loop_frac_cos_gt_0.9"]>LOOP_FLAG) return "repeat"; }
+  return (typeof t.tool_calls==="number"&&t.tool_calls>0)?"tools":"stop";
+}
+
+function summarize(){
+  const n=TURNS.length, fin={}, conf={}; let toolTurns=0; const loops=[];
+  const perLayer={};
+  TURNS.forEach((t,i)=>{
+    if(typeof t.tool_calls==="number"&&t.tool_calls>0) toolTurns++;
+    if(t.finish_reason) fin[t.finish_reason]=(fin[t.finish_reason]||0)+1;
+    if(t.match_confidence) conf[t.match_confidence]=(conf[t.match_confidence]||0)+1;
+    if(turnKind(t)==="repeat") loops.push(i+1);
+    const seen={};
+    for(const r of t.records||[]) for(const [layer,feats] of Object.entries(r.top_features||{}))
+      for(const f of feats){ (seen[layer]=seen[layer]||new Set()).add(f[0]); }
+    for(const [layer,ids] of Object.entries(seen)){ const c=perLayer[layer]=perLayer[layer]||{};
+      ids.forEach(id=>{c[id]=(c[id]||0)+1;}); }
+  });
+  const thr=n?Math.max(2,Math.ceil(n*RECUR_SHARE)):0, recur={};
+  for(const [layer,c] of Object.entries(perLayer)){
+    const hits=Object.entries(c).filter(([,k])=>k>=thr).sort((a,b)=>b[1]-a[1]||a[0]-b[0]).slice(0,5);
+    if(hits.length) recur[layer]=hits;
+  }
+  return {n,toolTurns,fin,conf,loops,recur,thr};
+}
+
+function renderSummary(){
+  const S=summarize(), models=[...new Set(TURNS.map(t=>t.model).filter(Boolean))];
+  $("sum-sentence").textContent=
+    `The agent made ${S.n} traced model call${S.n===1?"":"s"}; ${S.toolTurns} of them asked for tools and `+
+    `${S.n-S.toolTurns} ended in text. `+(S.loops.length
+      ?`Turn${S.loops.length>1?"s":""} ${S.loops.slice(0,8).join(", ")} showed near-identical consecutive-token activations (repetition flag, experimental).`
+      :"No repetition flag was raised (this needs the server geometry field).");
+  const kv=(k,v)=>`<tr><td class="muted">${esc(k)}</td><td>${v}</td></tr>`;
+  const fmt=o=>Object.entries(o).sort().map(([k,v])=>`${esc(k)} x${v}`).join(", ")||"n/a";
+  $("sum-table").tBodies[0].innerHTML=
+    kv("turns traced",S.n)+kv("model",esc(models.join(", ")||"?"))+kv("turns with tools",S.toolTurns)
+    +kv("finish reasons",fmt(S.fin))+kv("matching",fmt(S.conf))
+    +kv("repetition flag",S.loops.length?esc(S.loops.join(", ")):"none");
+  const lines=Object.entries(S.recur).sort((a,b)=>a[0]-b[0]).map(([layer,hits])=>
+    `<div>layer ${esc(layer)}: ${hits.map(([id,k])=>`#${esc(id)} (${k} turns)`).join(", ")}</div>`);
+  $("sum-recur").innerHTML=lines.join("")||`<span class="muted">No feature id recurs in at least ${S.thr} turns.</span>`;
+}
+
+function renderTimeline(){
+  $("tl").innerHTML=TURNS.map((t,i)=>{
+    const k=turnKind(t);
+    return `<div class="tlbox ${k}${i===SEL?" sel":""}" data-i="${i}" title="turn ${i+1}: ${k}">${i+1}</div>`;
+  }).join("");
+  $("tl").querySelectorAll(".tlbox").forEach(b=>b.onclick=()=>{
+    SEL=+b.dataset.i; const t=TURNS[SEL], d=$("tl-detail");
+    const prev=((t.records||[])[0]||{}).gen_text_preview||"(no text preview)";
+    d.style.display=""; d.textContent=`turn ${SEL+1} | ${t.finish_reason||"?"} | tools: ${t.tool_calls??"?"}\n${prev}`;
+    renderTimeline(); renderDetail(); render();
+  });
+}
+
+function setView(v){
+  VIEW=v;
+  document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.v===v));
+  $("view-summary").style.display=v==="summary"?"":"none";
+  $("view-timeline").style.display=v==="timeline"?"":"none";
+  $("main").style.display=v==="explorer"?"":"none";
+}
+
+function render(){
+  $("drop").style.display=TURNS.length?"none":"";
+  $("tabs").style.display=TURNS.length?"":"none";
+  if(!TURNS.length){ $("meta").textContent="no turns in file";
+    ["view-summary","view-timeline","main"].forEach(id=>$(id).style.display="none"); return; }
+  setView(VIEW); renderSummary(); renderTimeline();
+  const t0=TURNS[0];
+  $("meta").textContent=`session ${t0.session_id||"?"} | ${TURNS.length} turn(s) | model ${t0.model||"?"}`;
+  const tb=$("turns").tBodies[0]; tb.innerHTML="";
+  TURNS.slice().reverse().forEach((t,revIdx)=>{
+    const i=TURNS.length-1-revIdx, best=topOfTurn(t);
+    const tr=document.createElement("tr");
+    if(i===SEL) tr.className="sel";
+    tr.innerHTML=`<td>${esc((t.ts||"").replace("T"," ").slice(5,19))}</td>
+      <td>${esc(t.turn_id||i)}</td><td>${esc(t.model||"")}</td>
+      <td><span class="tag ${esc(t.match_confidence||"")}">${esc(t.match_confidence||"?")}</span></td>
+      <td>${(t.records||[]).length}</td>
+      <td>${best?`L${esc(best.layer)} #${best.fid} (${best.act})`:"<span class=muted>raw only</span>"}</td>`;
+    tr.onclick=()=>{SEL=i;render();};
+    tb.appendChild(tr);
+  });
+  renderDetail(); renderAgg();
+}
+
+function renderDetail(){
+  const i=SEL>=0?SEL:TURNS.length-1, t=TURNS[i]; if(!t) return;
+  $("detHead").textContent=`Turn detail: ${t.turn_id||i} (${t.match_confidence||"?"})`;
+  let h="";
+  (t.records||[]).forEach((r,ri)=>{
+    h+=`<div class="small muted">record ${ri+1}${r.request_id?` · ${esc(r.request_id)}`:""}${
+        r.same_inference?` · <span class="tag request_id">same_inference</span>`:""}</div>`;
+    const tf=r.top_features||{};
+    const layers=Object.keys(tf).sort((a,b)=>+a-+b);
+    if(layers.length){
+      for(const layer of layers){
+        const feats=tf[layer], mx=Math.max(...feats.map(f=>f[1]))||1;
+        h+=`<div class="small" style="margin-top:6px">layer ${esc(layer)}</div><table>`;
+        for(const [fid,act,ntok] of feats)
+          h+=`<tr><td>#${fid}</td><td><span class="bar" style="width:${Math.max(3,120*act/mx)}px"></span>${act}</td><td class="muted">${ntok} tok</td></tr>`;
+        h+="</table>";
+      }
+    } else if(r.npz_path){
+      h+=`<div class="small">raw activations: <code>${esc(r.npz_path)}</code></div>`;
+    }
+    if(r.gen_text_preview) h+=`<div class="preview">${esc(r.gen_text_preview)}</div>`;
+  });
+  $("detail").innerHTML=h||"<span class=muted>no records</span>";
+  $("detail").classList.remove("muted");
+}
+
+function renderAgg(){
+  const agg=new Map();
+  for(const t of TURNS) for(const r of t.records||[])
+    for(const [layer,feats] of Object.entries(r.top_features||{}))
+      for(const [fid,act] of feats){
+        const k=layer+"#"+fid, e=agg.get(k)||{layer,fid,peak:0,turns:0};
+        e.peak=Math.max(e.peak,act); e.turns++; agg.set(k,e);
+      }
+  const rows=[...agg.values()].sort((a,b)=>b.peak-a.peak).slice(0,40);
+  const mx=rows.length?rows[0].peak:1;
+  $("agg").tBodies[0].innerHTML=rows.map(e=>
+    `<tr><td>L${esc(e.layer)}</td><td>#${e.fid}</td><td>${e.peak}</td><td>${e.turns}</td>
+     <td><span class="bar" style="width:${Math.max(3,90*e.peak/mx)}px"></span></td></tr>`).join("");
+}
+
+function load(text){
+  const sig=text.length+":"+text.slice(-80);
+  if(sig===LASTSIG) return; LASTSIG=sig;
+  TURNS=parse(text);
+  if(SEL>=TURNS.length) SEL=-1;
+  render();
+}
+
+$("file").addEventListener("change",e=>{
+  const f=e.target.files[0]; if(!f) return;
+  stopLive(); f.text().then(load);
+});
+
+const drop=$("drop");
+document.addEventListener("dragover",e=>{e.preventDefault();drop.classList.add("on");});
+document.addEventListener("dragleave",()=>drop.classList.remove("on"));
+document.addEventListener("drop",e=>{
+  e.preventDefault();drop.classList.remove("on");
+  const f=e.dataTransfer.files[0]; if(f){stopLive(); f.text().then(load);}
+});
+
+function stopLive(){ if(TIMER){clearInterval(TIMER);TIMER=null;} HANDLE=null;
+  $("liveDot").classList.remove("live"); }
+
+$("liveBtn").addEventListener("click",async()=>{
+  if(TIMER){ stopLive(); return; }
+  if(!window.showOpenFilePicker){
+    notice("Live follow needs a Chromium-based browser (File System Access API). Use Load or drag and drop instead, and reload to refresh."); return;
+  }
+  try{
+    [HANDLE]=await showOpenFilePicker({types:[{description:"sae_trace session",
+      accept:{"application/jsonl":[".jsonl"],"application/json":[".json"]}}]});
+  }catch(e){ return; }
+  $("liveDot").classList.add("live");
+  const tick=async()=>{ try{ const f=await HANDLE.getFile(); load(await f.text()); }
+    catch(e){ stopLive(); } };
+  await tick(); TIMER=setInterval(tick,2000);
+});
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>setView(b.dataset.v));
+
+// Bundled demo: a recorded session embedded below at build time (see scripts/embed_demo.py).
+const DEMO=(document.getElementById("demo-data")||{}).textContent||"";
+if(DEMO.trim()){ $("demoBtn").style.display=""; $("demoBtn").onclick=()=>{ stopLive(); VIEW="summary"; load(DEMO); }; }
+// dashboard.html#demo opens the bundled demo directly. #demo/timeline and #demo/explorer pick a tab.
+const HASH=location.hash.match(/^#demo(?:\/(summary|timeline|explorer))?$/);
+if(HASH&&DEMO.trim()){ VIEW=HASH[1]||"summary"; load(DEMO); }
+</script>
+</body>
+</html>
