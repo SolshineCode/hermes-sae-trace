@@ -21,7 +21,7 @@ Five turns, all finished with `stop`, none called a tool. The 0.5B model wrote i
 markdown code fences instead of making tool calls, so the session shows no tool-call turns.
 All five turns matched their sidecar record by `content_match`.
 
-The server also logged three records for Hermes's session-title calls. Those fire no hook,
+The server also logged three records for Hermes's session-title calls. Those fire no `post_api_request` hook,
 and the plugin correctly left them unclaimed. A first recording of this session, made before
 the `content_match` tier existed, attached those title records to the wrong turns. It was
 discarded and the session was re-recorded with the fixed plugin.

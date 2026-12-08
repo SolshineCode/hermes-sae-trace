@@ -136,7 +136,7 @@ One line per correlated agent turn in `<out dir>/<session_id>.jsonl`:
 
 With the reference server, a single session matches by `content_match` whenever the model answers in text. A turn that returns only tool calls has no text to compare and falls back to `time_window`.
 
-Hermes also calls the server for auxiliary work such as generating a session title. Those calls write sidecar records and fire no hook, and they run while the next turn is in flight, so a time window can attach them to the wrong turn. That happened in my first recording, and it is why the `content_match` tier exists. When a record matches on content, the plugin leaves the other records in the window unclaimed.
+Hermes also calls the server for auxiliary work such as generating a session title. Those calls write sidecar records and fire no `post_api_request` hook, and they run while the next turn is in flight, so a time window can attach them to the wrong turn. That happened in my first recording, and it is why the `content_match` tier exists. When a record matches on content, the plugin leaves the other records in the window unclaimed.
 
 ## Disclosures
 
